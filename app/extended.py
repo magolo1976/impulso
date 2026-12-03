@@ -255,9 +255,11 @@ def validate_columns(columns):
         raise HTTPException(400,"IDs de columna no válidos")
     if [c.get("kind") for c in columns].count("pending")!=1 or [c.get("kind") for c in columns].count("active")!=1 or [c.get("kind") for c in columns].count("done")!=1:
         raise HTTPException(400,"Mantén las tres columnas obligatorias")
-    if columns[0]["kind"]!="pending" or columns[-1]["kind"]!="done":
+    if columns[0]["kind"]!="pending" or columns[-1]["kind"]!="done" or [c["kind"] for c in columns].index("active")!=1:
         raise HTTPException(400,"Pendientes debe ser primera y Terminadas última")
-    if any(not isinstance(c.get("name"),str) or not c["name"].strip() or not isinstance(c.get("color"),str) or not c["color"].startswith("#") or len(c["color"])!=7 for c in columns):
+    if any(c.get("kind") not in ("pending","active","custom","done") for c in columns):
+        raise HTTPException(400,"Tipo de columna no válido")
+    if any(not isinstance(c.get("name"),str) or not c["name"].strip() or not isinstance(c.get("color"),str) or not __import__("re").fullmatch(r"#[0-9a-fA-F]{6}",c["color"]) for c in columns):
         raise HTTPException(400,"Nombre o color no válido")
 
 @router.post("/templates",status_code=201)
@@ -280,9 +282,11 @@ def edit_template(template_id:int,body:TemplateIn):
         for missing in removed:
             index=next(i for i,c in enumerate(previous) if c["id"]==missing)
             prior=next((c for c in reversed(previous[:index]) if c["id"] in [n["id"] for n in body.columns]),body.columns[0])
+            affected=db.execute("""SELECT id FROM tasks WHERE stage_id=? AND project_id IN (SELECT project_id FROM project_templates WHERE template_id=?)""",(missing,template_id)).fetchall()
             db.execute("""UPDATE tasks SET stage_id=?,status=? WHERE stage_id=? AND project_id IN
               (SELECT project_id FROM project_templates WHERE template_id=?)""",
               (prior["id"],"Pendientes" if prior["kind"]=="pending" else "Activas",missing,template_id))
+            for task in affected:event(db,task["id"],"stage_reassigned",json.dumps({"removed":missing,"to":prior["id"]}))
         db.execute("UPDATE templates SET name=?,columns_json=? WHERE id=?",(body.name,json.dumps(body.columns),template_id))
         return {"ok":True}
 
@@ -300,8 +304,16 @@ def assign_template(project_id:int,body:Assign):
         for t in db.execute("SELECT id,stage_id,status FROM tasks WHERE project_id=?",(project_id,)).fetchall():
             if t["status"]=="Terminadas": dest=next(c for c in new if c["kind"]=="done")
             elif t["status"]=="Pendientes":dest=next(c for c in new if c["kind"]=="pending")
-            else:dest=next(c for c in new if c["kind"]=="active")
+            else:
+                previous=next((c for c in old if c["id"]==t["stage_id"]),None)
+                dest=next((c for c in new if c["id"]==t["stage_id"]),None)
+                if dest is None and previous and previous["kind"]=="custom":
+                    pos=old.index(previous)
+                    candidate=next((c for c in reversed(old[:pos]) if c["id"] in {n["id"] for n in new}),None)
+                    dest=next((c for c in new if c["id"]==candidate["id"]),None) if candidate else None
+                if dest is None:dest=next(c for c in new if c["kind"]=="active")
             db.execute("UPDATE tasks SET stage_id=? WHERE id=?",(dest["id"],t["id"]))
+            if dest["id"]!=t["stage_id"]:event(db,t["id"],"template_reassigned",dest["id"])
         return {"ok":True}
 
 class ContextIn(BaseModel):
