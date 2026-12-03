@@ -50,8 +50,10 @@ def refresh_parent(db,task_id):
     children=db.execute("SELECT status,canceled FROM tasks WHERE parent_id=?",(parent,)).fetchall()
     active=[c for c in children if not c["canceled"]]
     if active and all(c["status"]=="Terminadas" for c in active):
-        db.execute("UPDATE tasks SET status='Terminadas',stage_id='done',updated_at=? WHERE id=?",(now(),parent))
-        event(db,parent,"auto_complete")
+        p=db.execute("SELECT status,canceled FROM tasks WHERE id=?",(parent,)).fetchone()
+        if p and p["status"]!="Terminadas" and not p["canceled"]:
+            db.execute("UPDATE tasks SET status='Terminadas',stage_id='done',updated_at=? WHERE id=?",(now(),parent))
+            event(db,parent,"auto_complete")
     if active and any(c["status"]!="Terminadas" for c in active):
         p=db.execute("SELECT status,canceled FROM tasks WHERE id=?",(parent,)).fetchone()
         if p and p["status"]=="Terminadas" and not p["canceled"]:
@@ -90,10 +92,14 @@ def edit_task(tid:int,body:TaskEdit):
         task=db.execute("SELECT * FROM tasks WHERE id=?",(tid,)).fetchone()
         if not task: raise HTTPException(404,"Tarea inexistente")
         fields=body.model_dump(exclude_unset=True)
+        if "parent_id" in fields and fields["parent_id"] is None and task["parent_id"] is not None:
+            raise HTTPException(400,"No se permite convertir una subtarea en tarea raíz mediante edición")
         if "parent_id" in fields and fields["parent_id"] is not None:
             parent=db.execute("SELECT * FROM tasks WHERE id=?",(fields["parent_id"],)).fetchone()
             if not parent or parent["project_id"]!=task["project_id"] or parent["id"]==tid or parent["parent_id"] is not None:
                 raise HTTPException(400,"Padre no válido")
+        if "stage_id" in fields and fields["stage_id"] is None:
+            raise HTTPException(400,"La columna no puede ser nula")
         if "stage_id" in fields:
             stages=get_template(db,task["project_id"])
             stage=next((x for x in stages if x["id"]==fields["stage_id"]),None)
@@ -101,9 +107,11 @@ def edit_task(tid:int,body:TaskEdit):
             fields["status"]="Terminadas" if stage["kind"]=="done" else "Pendientes" if stage["kind"]=="pending" else "Activas"
         if fields.get("canceled") is True:
             fields["stage_id"]="done";fields["status"]="Terminadas"
-        elif fields.get("canceled") is False and "stage_id" not in fields:
+        elif fields.get("canceled") is False and task["canceled"] and "stage_id" not in fields:
             fields["stage_id"]="pending";fields["status"]="Pendientes"
-        if "stage_id" in fields or "canceled" in fields:
+        if task["canceled"] and "stage_id" in fields and fields.get("canceled") is not False and fields.get("canceled") is not True:
+            raise HTTPException(409,"Reactiva la tarea antes de moverla")
+        if "stage_id" in fields or fields.get("canceled") is True:
             if db.execute("SELECT 1 FROM sessions WHERE task_id=? AND ended_at IS NULL",(tid,)).fetchone():
                 raise HTTPException(409,"Detén la sesión antes de mover o cancelar")
         contexts=fields.pop("contexts",None)
@@ -116,6 +124,11 @@ def edit_task(tid:int,body:TaskEdit):
                 db.execute("INSERT INTO task_contexts(task_id,context) VALUES (?,?)",(tid,c))
             fields["context"]=contexts[0]
         if "canceled" in fields:fields["canceled"]=int(fields["canceled"])
+        if "parent_id" in fields and fields["parent_id"]!=task["parent_id"]:
+            raise HTTPException(400,"Cambiar el padre de una tarea requiere una operación específica")
+        if "title" in fields and (not isinstance(fields["title"],str) or not fields["title"].strip()):
+            raise HTTPException(400,"El título no puede estar vacío")
+        if "title" in fields:fields["title"]=fields["title"].strip()
         fields["updated_at"]=now()
         for key,value in fields.items():
             db.execute(f"UPDATE tasks SET {key}=? WHERE id=?",(value,tid))
@@ -149,6 +162,7 @@ def create_task_full(body:TaskNew):
             db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(c,))
             db.execute("INSERT INTO task_contexts(task_id,context) VALUES (?,?)",(cur.lastrowid,c))
         event(db,cur.lastrowid,"create")
+        if body.parent_id is not None: refresh_parent(db,cur.lastrowid)
         return {"id":cur.lastrowid}
 
 @router.post("/tasks/{tid}/play/full")
