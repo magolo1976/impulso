@@ -35,7 +35,7 @@ function tick(){let r=running(),secs=r?Math.max(0,Math.floor((Date.now()-new Dat
 document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>{page=b.dataset.page;render()});
 document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('[data-tab]').forEach(x=>x.classList.toggle('active',x===b));render()});
 $('project-select').onchange=e=>{project=e.target.value;render()};$('context-filter').onchange=e=>{context=e.target.value;render()};$('search').oninput=render;
-$('new-project').onclick=newProject;$('new-task').onclick=()=>newTask();$('new-idea').onclick=()=>note();
+$('quick-add-task').onclick=()=>newTask();$('new-project').onclick=newProject;$('new-task').onclick=()=>newTask();$('new-idea').onclick=()=>note();
 $('parent-task').onchange=e=>{selectedTask=Number(e.target.value);renderTimeline();renderProgress()};
 $('stop-btn').onclick=$('pause-btn').onclick=()=>{let r=running();if(r){let t=db.tasks.find(x=>x.id===r.task_id);if(t)stop(t)}};
 $('prev-week').onclick=()=>{weekShift--;renderCalendar()};$('next-week').onclick=()=>{weekShift++;renderCalendar()};$('calendar-mode').onchange=renderCalendar;
