@@ -205,4 +205,16 @@ $('quick-add-task').onclick=()=>newTask();$('new-project').onclick=newProject;$(
 $('parent-task').onchange=e=>{selectedTask=Number(e.target.value);renderTimeline();renderProgress()};
 $('stop-btn').onclick=$('pause-btn').onclick=()=>{let r=running();if(r){let t=db.tasks.find(x=>x.id===r.task_id);if(t)stop(t)}};
 $('prev-week').onclick=()=>{weekShift--;renderCalendar()};$('next-week').onclick=()=>{weekShift++;renderCalendar()};$('calendar-mode').onchange=renderCalendar;
-setInterval(tick,1000);load().catch(e=>alert('Error al cargar Impulso: '+e.message));if('serviceWorker'in navigator)navigator.serviceWorker.register('/static/sw.js').catch(()=>{});
+async function boot(){
+ try{
+  const status=await api('/auth/status');
+  if(status.required&&!status.authenticated){
+   const root=modal('Acceder a Impulso','<label class="field">Contraseña<input name="password" type="password" autocomplete="current-password" required></label>',async f=>{await api('/auth/login','POST',{password:f.get('password')});await load()});
+   root.querySelector('#cancel-modal').remove();
+   root.querySelector('.modal-backdrop').onclick=null;
+   return;
+  }
+  await load();
+ }catch(e){alert('Error al cargar Impulso: '+e.message)}
+}
+setInterval(tick,1000);boot();if('serviceWorker'in navigator)navigator.serviceWorker.register('/static/sw.js').catch(()=>{});
