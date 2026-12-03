@@ -32,6 +32,21 @@ class ImpulsoTests(unittest.TestCase):
         self.assertEqual(t["status"],"Terminadas")
         self.assertEqual(len([s for s in c.get("/api/full").json()["sessions"] if s["task_id"]==task]),2)
 
+    def test_switch_tasks_and_stage_advance(self):
+        c=self.client
+        p=c.post("/api/projects",json={"name":"Switch"}).json()["id"]
+        a=c.post("/api/tasks/full",json={"project_id":p,"title":"Primera"}).json()["id"]
+        b=c.post("/api/tasks/full",json={"project_id":p,"title":"Segunda"}).json()["id"]
+        self.assertEqual(c.post(f"/api/tasks/{a}/play/full").status_code,200)
+        result=c.post(f"/api/tasks/{b}/switch",json={"completed_previous":True,"resume_note":"Continuar"})
+        self.assertEqual(result.status_code,200,result.text)
+        state=c.get("/api/full").json()
+        first=next(t for t in state["tasks"] if t["id"]==a)
+        self.assertEqual(first["stage_id"],"review")
+        self.assertEqual(first["resume_note"],"Continuar")
+        self.assertEqual(len([s for s in state["sessions"] if s["ended_at"] is None]),1)
+        self.assertEqual(c.post(f"/api/tasks/{b}/stop/full",json={"completed":True}).status_code,200)
+
     def test_templates_and_contexts(self):
         c=self.client
         cols=[{"id":"pending","name":"Pendientes","color":"#dce8f6","kind":"pending"},
