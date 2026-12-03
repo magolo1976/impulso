@@ -54,6 +54,7 @@ function setView(next){view=next;const dash=next==='dashboard'||next==='kanban';
 document.querySelectorAll('.nav[data-view]').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 $('project').onchange=()=>{chosenProject=$('project').value;render()};$('context').onchange=render;
 $('side-add-project').onclick=async()=>{const name=prompt('Nombre del proyecto');if(name?.trim()){try{const result=await api('/projects','POST',{name});await refresh();chosenProject=String(result.id);$('project').value=chosenProject;setView('kanban')}catch(e){alert(e.message)}}};
+$('add-project').onclick=()=> $('side-add-project').click();
 $('add-task').onclick=async()=>{let project_id=Number($('project').value);if(!project_id&&data.projects.length===1)project_id=data.projects[0].id;if(!project_id)return alert('Selecciona un proyecto o crea uno primero.');const title=prompt('Nombre de la tarea');if(title?.trim()){try{await api('/tasks','POST',{project_id,title,context:$('context').value==='Todos'?'Casa':$('context').value});await refresh()}catch(e){alert(e.message)}}};
 $('add-note').onclick=async()=>{const body=prompt('Nueva nota o idea');if(body?.trim()){try{await api('/notes','POST',{body});await refresh();setView('notes')}catch(e){alert(e.message)}}};
 refresh().catch(e=>alert(e.message));if('serviceWorker'in navigator)navigator.serviceWorker.register('/static/sw.js').catch(()=>{});
