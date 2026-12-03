@@ -8,7 +8,7 @@ from .main import connection, now
 
 router=APIRouter(prefix="/api")
 STAGES=("Pendientes","Activas","Terminadas")
-DEFAULT=[{"id":"pending","name":"Pendientes","color":"#dce8f6","kind":"pending"},{"id":"active","name":"Activas","color":"#d8eee4","kind":"active"},{"id":"done","name":"Terminadas","color":"#e6e8e8","kind":"done"}]
+DEFAULT=[{"id":"pending","name":"Pendientes","color":"#dce8f6","kind":"pending"},{"id":"active","name":"Activas","color":"#d8eee4","kind":"active"},{"id":"review","name":"Revisión","color":"#ebe4fc","kind":"custom"},{"id":"done","name":"Terminadas","color":"#e6e8e8","kind":"done"}]
 
 with connection() as db:
     columns={r[1] for r in db.execute("PRAGMA table_info(tasks)")}
@@ -30,6 +30,9 @@ with connection() as db:
         db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(context,))
     db.execute("INSERT OR IGNORE INTO templates(id,name,columns_json) VALUES (1,'General',?)",(json.dumps(DEFAULT),))
     db.execute("INSERT OR IGNORE INTO project_templates(project_id,template_id) SELECT id,1 FROM projects")
+    template=db.execute("SELECT columns_json FROM templates WHERE id=1").fetchone()
+    if template and [c["id"] for c in json.loads(template["columns_json"])]==["pending","active","done"]:
+        db.execute("UPDATE templates SET columns_json=? WHERE id=1",(json.dumps(DEFAULT),))
     db.execute("UPDATE tasks SET stage_id=CASE status WHEN 'Activas' THEN 'active' WHEN 'Terminadas' THEN 'done' ELSE 'pending' END WHERE stage_id='pending' AND status!='Pendientes' AND id NOT IN (SELECT task_id FROM task_events WHERE action='edit')")
     db.execute("INSERT OR IGNORE INTO task_contexts(task_id,context) SELECT id,context FROM tasks")
 
