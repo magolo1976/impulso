@@ -46,11 +46,53 @@ function correctSession(s){
   await api('/sessions/'+s.id,'PATCH',{started_at:started.toISOString(),ended_at:ended.toISOString(),context:f.get('context')})
  })
 }
-function note(t=null){let root=modal(t?'Nota de tarea':'Nueva idea','<label class="field">Texto<textarea name="body" rows="6" required></textarea></label><button class="voice-btn" type="button" id="voice-btn">🎙 Iniciar dictado</button><p class="muted" id="voice-help">Dictado disponible según navegador. Pulsa de nuevo para detener.</p>',async f=>api('/notes','POST',{body:f.get('body'),task_id:t?.id||null}));let Voice=window.SpeechRecognition||window.webkitSpeechRecognition,btn=root.querySelector('#voice-btn');if(!Voice){btn.disabled=true;root.querySelector('#voice-help').textContent='Este navegador no admite dictado. Puedes escribir la nota.';return}let rec,active=false;btn.onclick=()=>{if(active){rec.stop();return}rec=new Voice();rec.lang='es-ES';rec.continuous=true;rec.interimResults=true;let area=root.querySelector('textarea'),prefix=area.value;rec.onresult=e=>{let txt='';for(let i=0;i<e.results.length;i++)txt+=e.results[i][0].transcript+' ';area.value=prefix+' '+txt.trim()};rec.onstart=()=>{active=true;btn.textContent='■ Detener dictado'};rec.onend=()=>{active=false;btn.textContent='🎙 Iniciar dictado'};rec.onerror=e=>root.querySelector('#voice-help').textContent=e.error;rec.start()};new MutationObserver((records,obs)=>{if(!document.contains(btn)){if(active)rec.stop();obs.disconnect()}}).observe(root,{childList:true})}
+function note(t=null){
+ let root=modal(t?'Nota de tarea':'Nueva idea','<label class="field">Texto<textarea name="body" rows="6" required></textarea></label><button class="voice-btn" type="button" id="voice-btn">🎙 Iniciar dictado</button><p class="muted" id="voice-help">Dictado disponible según navegador. Pulsa de nuevo para detener.</p>',async f=>api('/notes','POST',{body:f.get('body'),task_id:t?.id||null}));
+ attachDictation(root);
+}
+function attachDictation(root){
+ const Voice=window.SpeechRecognition||window.webkitSpeechRecognition;
+ const button=root.querySelector('#voice-btn'),hint=root.querySelector('#voice-help'),area=root.querySelector('textarea[name="body"]');
+ if(!button||!area)return;
+ if(!Voice){button.disabled=true;hint.textContent='El navegador no admite reconocimiento de voz. Escribe la nota manualmente.';return}
+ let recognition=null,requested=false,finalText='',base='',stopping=false;
+ function reset(){requested=false;stopping=false;recognition=null;button.textContent='🎙 Iniciar dictado'}
+ function start(){
+  if(requested)return;
+  base=area.value.trim();finalText='';requested=true;stopping=false;
+  recognition=new Voice();recognition.lang='es-ES';recognition.continuous=true;recognition.interimResults=true;
+  const current=recognition;
+  current.onresult=e=>{
+   let interim='';
+   for(let i=e.resultIndex;i<e.results.length;i++){
+    const result=e.results[i],text=result[0].transcript.trim();
+    if(result.isFinal){finalText+=(finalText?' ':'')+text}else interim+=(interim?' ':'')+text;
+   }
+   area.value=[base,finalText,interim].filter(Boolean).join(' ').trim();
+  };
+  current.onerror=e=>{
+   hint.textContent=e.error==='not-allowed'?'Permiso de micrófono denegado.':e.error==='no-speech'?'No se ha detectado voz. Puedes reanudar el dictado.':'Reconocimiento interrumpido: '+e.error;
+   if(e.error==='not-allowed'||e.error==='service-not-allowed')requested=false;
+  };
+  current.onend=()=>{
+   if(!requested||stopping||!document.contains(button)){reset();return}
+   // Algunos navegadores finalizan automáticamente tras silencio; reanudar solo mientras siga solicitado.
+   try{current.start()}catch(e){hint.textContent='Pulsa Iniciar dictado para continuar.';reset()}
+  };
+  try{current.start();button.textContent='■ Detener dictado';hint.textContent='Escuchando. Pulsa Detener para finalizar.'}
+  catch(e){hint.textContent='No se pudo iniciar el micrófono: '+e.message;reset()}
+ }
+ function stop(){if(!requested)return;requested=false;stopping=true;button.textContent='🎙 Iniciar dictado';hint.textContent='Dictado detenido. Puedes revisar y editar el texto.';try{recognition?.stop()}catch(e){reset()}}
+ button.onclick=()=>requested?stop():start();
+ root.querySelector('#cancel-modal')?.addEventListener('click',stop);
+ root.querySelector('form')?.addEventListener('submit',stop);
+ const observer=new MutationObserver(()=>{if(!document.contains(button)){stop();observer.disconnect()}});
+ observer.observe(root,{childList:true});
+}
 function editNote(n){
  const meta=db.note_meta.find(x=>x.note_id===n.id)||{};
- let root=modal('Editar nota',field('Título','title',meta.title||'')+'<label class="field">Contenido<textarea name="body" rows="7" required>'+esc(n.body)+'</textarea></label><label class="field">Tarea asociada<select name="task_id"><option value="">Sin asociar</option>'+db.tasks.map(t=>'<option value="'+t.id+'">'+esc(name(t.project_id)+' · '+t.title)+'</option>').join('')+'</select></label>',f=>api('/notes/'+n.id,'PATCH',{title:f.get('title'),body:f.get('body'),task_id:f.get('task_id')?Number(f.get('task_id')):null}));
- root.querySelector('[name="task_id"]').value=n.task_id||'';
+ let root=modal('Editar nota',field('Título','title',meta.title||'')+'<label class="field">Contenido<textarea name="body" rows="7" required>'+esc(n.body)+'</textarea></label><button class="voice-btn" type="button" id="voice-btn">🎙 Iniciar dictado</button><p class="muted" id="voice-help">Dictado disponible según navegador.</p><label class="field">Tarea asociada<select name="task_id"><option value="">Sin asociar</option>'+db.tasks.map(t=>'<option value="'+t.id+'">'+esc(name(t.project_id)+' · '+t.title)+'</option>').join('')+'</select></label>',f=>api('/notes/'+n.id,'PATCH',{title:f.get('title'),body:f.get('body'),task_id:f.get('task_id')?Number(f.get('task_id')):null}));
+ root.querySelector('[name="task_id"]').value=n.task_id||'';attachDictation(root);
 }
 function convertIdea(n){
  if(!db.projects.length)return newProject();
