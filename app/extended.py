@@ -164,6 +164,44 @@ def play_full(tid:int):
         event(db,tid,"play")
         return {"ok":True}
 
+class SwitchBody(BaseModel):
+    completed_previous:bool=False
+    resume_note:str=""
+
+@router.post("/tasks/{tid}/switch")
+def switch_task(tid:int,body:SwitchBody):
+    """Atomically stop the previous task and start another one."""
+    with connection() as db:
+        target=db.execute("SELECT * FROM tasks WHERE id=?",(tid,)).fetchone()
+        if not target:raise HTTPException(404,"Tarea inexistente")
+        if target["canceled"] or target["status"]=="Terminadas":
+            raise HTTPException(409,"No se puede iniciar una tarea terminada o cancelada")
+        active=db.execute("SELECT * FROM sessions WHERE ended_at IS NULL").fetchone()
+        if active and active["task_id"]==tid:
+            return {"ok":True,"already_running":True}
+        if active:
+            previous=db.execute("SELECT * FROM tasks WHERE id=?",(active["task_id"],)).fetchone()
+            db.execute("UPDATE sessions SET ended_at=? WHERE id=?",(now(),active["id"]))
+            db.execute("UPDATE tasks SET resume_note=?,updated_at=? WHERE id=?",
+                       (body.resume_note,now(),active["task_id"]))
+            event(db,active["task_id"],"stop","switch")
+            if body.completed_previous and previous:
+                columns=get_template(db,previous["project_id"])
+                idx=next((i for i,c in enumerate(columns) if c["id"]==previous["stage_id"]),1)
+                dest=columns[min(idx+1,len(columns)-1)]
+                status="Terminadas" if dest["kind"]=="done" else "Activas"
+                db.execute("UPDATE tasks SET stage_id=?,status=? WHERE id=?",(dest["id"],status,active["task_id"]))
+                event(db,active["task_id"],"advance",dest["id"])
+                refresh_parent(db,active["task_id"])
+        db.execute("INSERT INTO sessions(task_id,started_at,context) VALUES (?,?,?)",
+                   (tid,now(),target["context"]))
+        if target["status"]=="Pendientes":
+            column=next(c for c in get_template(db,target["project_id"]) if c["kind"]=="active")
+            db.execute("UPDATE tasks SET status='Activas',stage_id=?,updated_at=? WHERE id=?",
+                       (column["id"],now(),tid))
+        event(db,tid,"play","switch" if active else "")
+        return {"ok":True,"switched":bool(active)}
+
 class StopBody(BaseModel):
     completed:bool=False
     resume_note:str=""
