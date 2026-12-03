@@ -4,6 +4,9 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:8765:8765"
+    environment:
+      IMPULSO_PASSWORD: ${IMPULSO_PASSWORD:-}
+      IMPULSO_SESSION_SECRET: ${IMPULSO_SESSION_SECRET:-}
     volumes:
       - impulso_data:/data
 volumes:
