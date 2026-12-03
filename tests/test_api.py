@@ -1,0 +1,51 @@
+"""Smoke tests. Run: pip install httpx && python -m unittest discover -s tests -v"""
+import os
+import tempfile
+import unittest
+
+_temp=tempfile.TemporaryDirectory()
+os.environ["IMPULSO_DB"]=os.path.join(_temp.name,"test.sqlite3")
+from fastapi.testclient import TestClient
+from app.main import app
+
+class ImpulsoTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.client=TestClient(app)
+
+    def test_health(self):
+        self.assertEqual(self.client.get("/api/health").json(),{"ok":True})
+
+    def test_project_task_timer_and_history(self):
+        c=self.client
+        p=c.post("/api/projects",json={"name":"Test"}).json()["id"]
+        task=c.post("/api/tasks/full",json={"project_id":p,"title":"Trabajo","contexts":["Casa","Trabajo"]}).json()["id"]
+        self.assertEqual(c.post(f"/api/tasks/{task}/play/full").status_code,200)
+        self.assertEqual(c.post(f"/api/tasks/{task}/play/full").status_code,409)
+        self.assertEqual(c.post(f"/api/tasks/{task}/stop/full",json={"completed":False,"resume_note":"Retomar mañana"}).status_code,200)
+        t=next(t for t in c.get("/api/full").json()["tasks"] if t["id"]==task)
+        self.assertEqual(t["status"],"Activas")
+        self.assertEqual(t["resume_note"],"Retomar mañana")
+        self.assertEqual(c.post(f"/api/tasks/{task}/play/full").status_code,200)
+        self.assertEqual(c.post(f"/api/tasks/{task}/stop/full",json={"completed":True}).status_code,200)
+        t=next(t for t in c.get("/api/full").json()["tasks"] if t["id"]==task)
+        self.assertEqual(t["status"],"Terminadas")
+        self.assertEqual(len([s for s in c.get("/api/full").json()["sessions"] if s["task_id"]==task]),2)
+
+    def test_templates_and_contexts(self):
+        c=self.client
+        cols=[{"id":"pending","name":"Pendientes","color":"#dce8f6","kind":"pending"},
+              {"id":"active","name":"Activas","color":"#d8eee4","kind":"active"},
+              {"id":"review","name":"Revisión","color":"#d9e3f7","kind":"custom"},
+              {"id":"done","name":"Terminadas","color":"#e6e8e8","kind":"done"}]
+        r=c.post("/api/templates",json={"name":"Trabajo","columns":cols})
+        self.assertEqual(r.status_code,201,r.text)
+        p=c.post("/api/projects",json={"name":"Otro"}).json()["id"]
+        self.assertEqual(c.put(f"/api/projects/{p}/template",json={"template_id":r.json()["id"]}).status_code,200)
+        t=c.post("/api/tasks/full",json={"project_id":p,"title":"Revisar","contexts":["Paseo"]}).json()["id"]
+        self.assertEqual(c.patch(f"/api/tasks/{t}",json={"stage_id":"review"}).status_code,200)
+        self.assertEqual(c.patch(f"/api/tasks/{t}",json={"canceled":True}).status_code,200)
+        self.assertEqual(c.patch(f"/api/tasks/{t}",json={"canceled":False,"stage_id":"pending"}).status_code,200)
+
+if __name__=="__main__":
+    unittest.main()
