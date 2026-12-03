@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#315c68"><link rel="manifest" href="/static/manifest.webmanifest">
+<link rel="stylesheet" href="/static/style.css"><title>Impulso</title></head>
+<body><header><h1>Impulso</h1><p>Tus ideas, en movimiento</p></header>
+<main><section class="toolbar">
+<label>Proyecto <select id="project"></select></label>
+<label>Contexto <select id="context"><option>Todos</option><option>Casa</option><option>Trabajo</option><option>Coche</option><option>Paseo</option></select></label>
+<button id="add-project">+ Proyecto</button><button id="add-task">+ Tarea</button><button id="add-note">+ Nota</button>
+</section><div id="running" aria-live="polite"></div><div id="board" class="board"></div>
+<section><h2>Notas rápidas</h2><div id="notes"></div></section></main>
+<script src="/static/app.js" defer></script></body></html>
