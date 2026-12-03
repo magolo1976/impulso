@@ -244,6 +244,44 @@ def stop_full(tid:int,body:StopBody):
         refresh_parent(db,tid)
         return {"ok":True}
 
+class SessionCorrection(BaseModel):
+    started_at:datetime
+    ended_at:datetime
+    context:str|None=None
+
+@router.patch("/sessions/{session_id}")
+def correct_session(session_id:int,body:SessionCorrection):
+    """Correct a completed session, retaining the audit trail."""
+    start=body.started_at
+    end=body.ended_at
+    if start.tzinfo is None or end.tzinfo is None:
+        raise HTTPException(400,"Las fechas deben incluir zona horaria")
+    if end<=start:raise HTTPException(400,"La fecha final debe ser posterior al inicio")
+    if (end-start).total_seconds()>86400*7:
+        raise HTTPException(400,"Una sesión no puede durar más de siete días")
+    if end>datetime.now(timezone.utc):
+        raise HTTPException(400,"No se permiten sesiones futuras")
+    with connection() as db:
+        session=db.execute("SELECT * FROM sessions WHERE id=?",(session_id,)).fetchone()
+        if not session:raise HTTPException(404,"Sesión inexistente")
+        if session["ended_at"] is None:raise HTTPException(409,"Detén la sesión antes de corregirla")
+        overlapping=db.execute("""SELECT id FROM sessions WHERE id!=? AND
+            datetime(started_at)<datetime(?) AND
+            (ended_at IS NULL OR datetime(ended_at)>datetime(?))""",
+            (session_id,end.astimezone(timezone.utc).isoformat(),start.astimezone(timezone.utc).isoformat())).fetchone()
+        if overlapping:raise HTTPException(409,"La sesión se solapa con otra sesión")
+        old=dict(session)
+        new_context=(body.context or session["context"]).strip()
+        if not new_context or len(new_context)>80:raise HTTPException(400,"Contexto no válido")
+        db.execute("UPDATE sessions SET started_at=?,ended_at=?,context=? WHERE id=?",
+                   (start.astimezone(timezone.utc).isoformat(),end.astimezone(timezone.utc).isoformat(),new_context,session_id))
+        event(db,session["task_id"],"session_corrected",json.dumps({
+            "session_id":session_id,"previous":{"started_at":old["started_at"],
+            "ended_at":old["ended_at"],"context":old["context"]},
+            "new":{"started_at":start.isoformat(),"ended_at":end.isoformat(),"context":new_context}
+        },ensure_ascii=False))
+        return {"ok":True}
+
 class TemplateIn(BaseModel):
     name:str=Field(min_length=1,max_length=100)
     columns:list[dict]
