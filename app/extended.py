@@ -25,6 +25,7 @@ with connection() as db:
     CREATE TABLE IF NOT EXISTS task_contexts(task_id INTEGER NOT NULL REFERENCES tasks(id),context TEXT NOT NULL,PRIMARY KEY(task_id,context));
     CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY,task_id INTEGER NOT NULL REFERENCES tasks(id),action TEXT NOT NULL,detail TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS contexts(name TEXT PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS note_meta(note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE, title TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'inbox', updated_at TEXT NOT NULL);
     """)
     for context in ("Casa","Trabajo","Coche","Paseo"):
         db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(context,))
@@ -80,6 +81,7 @@ def full():
             "tasks":"SELECT * FROM tasks ORDER BY id DESC",
             "sessions":"SELECT * FROM sessions ORDER BY id DESC",
             "notes":"SELECT * FROM notes ORDER BY id DESC",
+            "note_meta":"SELECT * FROM note_meta",
             "templates":"SELECT * FROM templates",
             "project_templates":"SELECT * FROM project_templates",
             "task_contexts":"SELECT * FROM task_contexts",
@@ -362,6 +364,68 @@ def add_context(body:ContextIn):
     with connection() as db:
         db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(body.name.strip(),))
         return {"ok":True}
+
+class NoteEdit(BaseModel):
+    body:str|None=Field(default=None,min_length=1,max_length=20000)
+    title:str|None=Field(default=None,max_length=200)
+    task_id:int|None=None
+    status:str|None=None
+
+@router.patch("/notes/{note_id}")
+def edit_note(note_id:int,body:NoteEdit):
+    changes=body.model_dump(exclude_unset=True)
+    if not changes:raise HTTPException(400,"Sin cambios")
+    if "status" in changes and changes["status"] not in ("inbox","archived"):
+        raise HTTPException(400,"Estado de nota no válido")
+    if "body" in changes and not changes["body"].strip():
+        raise HTTPException(400,"La nota no puede estar vacía")
+    with connection() as db:
+        if not db.execute("SELECT 1 FROM notes WHERE id=?",(note_id,)).fetchone():
+            raise HTTPException(404,"Nota inexistente")
+        if "task_id" in changes and changes["task_id"] is not None and not db.execute("SELECT 1 FROM tasks WHERE id=?",(changes["task_id"],)).fetchone():
+            raise HTTPException(404,"Tarea inexistente")
+        if "body" in changes:db.execute("UPDATE notes SET body=? WHERE id=?",(changes["body"].strip(),note_id))
+        if "task_id" in changes:db.execute("UPDATE notes SET task_id=? WHERE id=?",(changes["task_id"],note_id))
+        if "title" in changes or "status" in changes:
+            db.execute("INSERT OR IGNORE INTO note_meta(note_id,updated_at) VALUES (?,?)",(note_id,now()))
+            for field in ("title","status"):
+                if field in changes:db.execute(f"UPDATE note_meta SET {field}=?,updated_at=? WHERE note_id=?",(changes[field],now(),note_id))
+        return {"ok":True}
+
+class IdeaToTask(BaseModel):
+    project_id:int
+    parent_id:int|None=None
+    contexts:list[str]=["Casa"]
+
+@router.post("/notes/{note_id}/convert",status_code=201)
+def convert_idea(note_id:int,body:IdeaToTask):
+    with connection() as db:
+        note=db.execute("SELECT * FROM notes WHERE id=?",(note_id,)).fetchone()
+        if not note:raise HTTPException(404,"Idea inexistente")
+        meta=db.execute("SELECT * FROM note_meta WHERE note_id=?",(note_id,)).fetchone()
+        if meta and meta["status"]=="archived":raise HTTPException(409,"La idea está archivada")
+        project=db.execute("SELECT 1 FROM projects WHERE id=?",(body.project_id,)).fetchone()
+        if not project:raise HTTPException(404,"Proyecto inexistente")
+        if body.parent_id is not None:
+            parent=db.execute("SELECT * FROM tasks WHERE id=?",(body.parent_id,)).fetchone()
+            if not parent or parent["project_id"]!=body.project_id or parent["parent_id"] is not None:
+                raise HTTPException(400,"Padre no válido")
+        contexts=list(dict.fromkeys(x.strip() for x in body.contexts if x.strip()))
+        if not contexts or any(len(x)>80 for x in contexts):raise HTTPException(400,"Entornos no válidos")
+        title=(meta["title"] if meta and meta["title"].strip() else note["body"].splitlines()[0])[:240].strip()
+        if not title:raise HTTPException(400,"La idea no tiene título")
+        cur=db.execute("""INSERT INTO tasks(project_id,title,description,priority,estimated_minutes,parent_id,context,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?)""",(body.project_id,title,note["body"],2,0,body.parent_id,contexts[0],now(),now()))
+        tid=cur.lastrowid
+        for c in contexts:
+            db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(c,))
+            db.execute("INSERT INTO task_contexts(task_id,context) VALUES (?,?)",(tid,c))
+        db.execute("UPDATE notes SET task_id=? WHERE id=?",(tid,note_id))
+        db.execute("INSERT OR IGNORE INTO note_meta(note_id,updated_at) VALUES (?,?)",(note_id,now()))
+        db.execute("UPDATE note_meta SET status='archived',updated_at=? WHERE note_id=?",(now(),note_id))
+        event(db,tid,"created_from_idea",str(note_id))
+        if body.parent_id is not None:refresh_parent(db,tid)
+        return {"id":tid}
 
 class RenameIn(BaseModel):
     name:str=Field(min_length=1,max_length=120)
