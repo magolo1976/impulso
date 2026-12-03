@@ -1,12 +1,12 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#315c68"><link rel="manifest" href="/static/manifest.webmanifest">
-<link rel="stylesheet" href="/static/style.css"><title>Impulso</title></head>
-<body><header><h1>Impulso</h1><p>Tus ideas, en movimiento</p></header>
-<main><section class="toolbar">
-<label>Proyecto <select id="project"></select></label>
-<label>Contexto <select id="context"><option>Todos</option><option>Casa</option><option>Trabajo</option><option>Coche</option><option>Paseo</option></select></label>
-<button id="add-project">+ Proyecto</button><button id="add-task">+ Tarea</button><button id="add-note">+ Nota</button>
-</section><div id="running" aria-live="polite"></div><div id="board" class="board"></div>
-<section><h2>Notas rápidas</h2><div id="notes"></div></section></main>
-<script src="/static/app.js" defer></script></body></html>
+<link rel="stylesheet" href="/static/style.css"><title>Impulso · Tu espacio de trabajo</title></head>
+<body><header class="topbar"><div class="brand"><div class="brandmark">↗</div><div><h1>Impulso</h1><small>Tus ideas, en movimiento</small></div></div><div class="top-right"><span id="today"></span><span class="avatar">I</span></div></header>
+<div class="layout"><aside class="sidebar"><div class="side-label">ESPACIO DE TRABAJO</div><button class="nav active" data-view="dashboard">◫ &nbsp; Resumen</button><button class="nav" data-view="kanban">▥ &nbsp; Kanban</button><button class="nav" data-view="activity">◷ &nbsp; Actividad</button><button class="nav" data-view="notes">▤ &nbsp; Ideas y notas</button><div class="side-label">PROYECTOS</div><div id="project-list"></div><button class="nav add-project" id="side-add-project">＋ Nuevo proyecto</button><div class="sidebar-footer">Impulso · Versión inicial</div></aside>
+<main class="content"><div class="page-head"><div><div class="eyebrow" id="eyebrow">TU ESPACIO</div><h2 id="page-title">Panel de control</h2><p id="page-desc">Todo lo que tienes en marcha, de un vistazo.</p></div><div class="head-actions"><button class="secondary" id="add-note">＋ Idea rápida</button><button class="primary" id="add-task">＋ Nueva tarea</button></div></div>
+<section id="dashboard"><div class="metrics"><article class="metric"><span>Proyectos</span><strong id="metric-projects">0</strong><small>En tu espacio</small></article><article class="metric"><span>Por hacer</span><strong id="metric-pending">0</strong><small>Tareas pendientes</small></article><article class="metric"><span>En progreso</span><strong id="metric-active">0</strong><small>Tareas activas</small></article><article class="metric"><span>Tiempo invertido</span><strong id="metric-time">0h</strong><small>Tiempo registrado</small></article></div>
+<div class="section-title"><h3>Tu tablero</h3><div class="filters"><select id="project" aria-label="Filtrar proyecto"></select><select id="context" aria-label="Filtrar contexto"><option>Todos</option><option>Casa</option><option>Trabajo</option><option>Coche</option><option>Paseo</option></select></div></div><div id="running" aria-live="polite"></div><div id="board" class="board"></div></section>
+<section id="activity-view" hidden><div class="panel"><h3>Sesiones de trabajo</h3><div id="sessions"></div></div></section>
+<section id="notes-view" hidden><div class="panel"><h3>Bandeja de ideas y notas</h3><div id="notes"></div></div></section>
+</main></div><script src="/static/app.js" defer></script></body></html>
