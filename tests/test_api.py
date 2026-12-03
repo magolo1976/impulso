@@ -47,6 +47,31 @@ class ImpulsoTests(unittest.TestCase):
         self.assertEqual(len([s for s in state["sessions"] if s["ended_at"] is None]),1)
         self.assertEqual(c.post(f"/api/tasks/{b}/stop/full",json={"completed":True}).status_code,200)
 
+    def test_parent_progress_and_reopen(self):
+        c=self.client
+        p=c.post("/api/projects",json={"name":"Hierarchy"}).json()["id"]
+        parent=c.post("/api/tasks/full",json={"project_id":p,"title":"Padre"}).json()["id"]
+        first=c.post("/api/tasks/full",json={"project_id":p,"title":"Hija 1","parent_id":parent}).json()["id"]
+        second=c.post("/api/tasks/full",json={"project_id":p,"title":"Hija 2","parent_id":parent}).json()["id"]
+        self.assertEqual(c.patch(f"/api/tasks/{first}",json={"stage_id":"done"}).status_code,200)
+        self.assertEqual(c.patch(f"/api/tasks/{second}",json={"canceled":True}).status_code,200)
+        tasks={t["id"]:t for t in c.get("/api/full").json()["tasks"]}
+        self.assertEqual(tasks[parent]["status"],"Terminadas")
+        self.assertEqual(c.patch(f"/api/tasks/{second}",json={"canceled":False}).status_code,200)
+        tasks={t["id"]:t for t in c.get("/api/full").json()["tasks"]}
+        self.assertEqual(tasks[parent]["status"],"Activas")
+        self.assertEqual(tasks[second]["stage_id"],"pending")
+
+    def test_invalid_hierarchy_and_empty_title(self):
+        c=self.client
+        p=c.post("/api/projects",json={"name":"Validation"}).json()["id"]
+        a=c.post("/api/tasks/full",json={"project_id":p,"title":"Root"}).json()["id"]
+        b=c.post("/api/tasks/full",json={"project_id":p,"title":"Child","parent_id":a}).json()["id"]
+        self.assertEqual(c.post("/api/tasks/full",json={"project_id":p,"title":"Grandchild","parent_id":b}).status_code,400)
+        self.assertEqual(c.patch(f"/api/tasks/{a}",json={"parent_id":b}).status_code,400)
+        self.assertEqual(c.patch(f"/api/tasks/{b}",json={"title":"  "}).status_code,400)
+        self.assertEqual(c.patch(f"/api/tasks/{b}",json={"stage_id":None}).status_code,400)
+
     def test_templates_and_contexts(self):
         c=self.client
         cols=[{"id":"pending","name":"Pendientes","color":"#dce8f6","kind":"pending"},
