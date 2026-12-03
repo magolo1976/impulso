@@ -1,9 +1,13 @@
 import os
+import hmac
+import hashlib
+import secrets
+import time
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -12,6 +16,58 @@ ROOT = Path(__file__).parent
 DB = Path(os.environ.get("IMPULSO_DB", "./data/impulso.sqlite3"))
 DB.parent.mkdir(parents=True, exist_ok=True)
 app = FastAPI(title="Impulso", docs_url=None, redoc_url=None)
+
+PASSWORD=os.environ.get("IMPULSO_PASSWORD","")
+SECRET=os.environ.get("IMPULSO_SESSION_SECRET","")
+if PASSWORD and not SECRET:
+    SECRET=secrets.token_hex(32)
+
+def session_token(expiry:int)->str:
+    payload=str(expiry)
+    signature=hmac.new(SECRET.encode(),payload.encode(),hashlib.sha256).hexdigest()
+    return payload+"."+signature
+
+def authenticated(request:Request)->bool:
+    if not PASSWORD:return True
+    token=request.cookies.get("impulso_session","")
+    try:
+        expiry,signature=token.split(".",1)
+        if int(expiry)<time.time():return False
+        return hmac.compare_digest(session_token(int(expiry)).split(".",1)[1],signature)
+    except (ValueError,TypeError):return False
+
+@app.middleware("http")
+async def protect(request:Request,call_next):
+    path=request.url.path
+    if path.startswith("/api/") and path not in ("/api/health","/api/auth/status","/api/auth/login"):
+        if not authenticated(request):
+            return Response('{"detail":"Sesión no autorizada"}',status_code=401,media_type="application/json")
+        if PASSWORD and request.method not in ("GET","HEAD","OPTIONS"):
+            origin=request.headers.get("origin")
+            expected=str(request.base_url).rstrip("/")
+            if origin and origin!=expected:
+                return Response('{"detail":"Origen no autorizado"}',status_code=403,media_type="application/json")
+    return await call_next(request)
+
+class LoginIn(BaseModel):
+    password:str
+
+@app.get("/api/auth/status")
+def auth_status(request:Request):
+    return {"required":bool(PASSWORD),"authenticated":authenticated(request)}
+
+@app.post("/api/auth/login")
+def auth_login(body:LoginIn,request:Request,response:Response):
+    if not PASSWORD or not hmac.compare_digest(body.password,PASSWORD):
+        raise HTTPException(401,"Contraseña incorrecta")
+    response.set_cookie("impulso_session",session_token(int(time.time()+86400*7)),
+        max_age=86400*7,httponly=True,samesite="strict",secure=request.url.scheme=="https",path="/")
+    return {"ok":True}
+
+@app.post("/api/auth/logout")
+def auth_logout(response:Response):
+    response.delete_cookie("impulso_session",path="/")
+    return {"ok":True}
 
 @contextmanager
 def connection():
