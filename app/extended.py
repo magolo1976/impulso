@@ -363,6 +363,44 @@ def add_context(body:ContextIn):
         db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(body.name.strip(),))
         return {"ok":True}
 
+class RenameIn(BaseModel):
+    name:str=Field(min_length=1,max_length=120)
+
+@router.patch("/projects/{project_id}")
+def rename_project(project_id:int,body:RenameIn):
+    name=body.name.strip()
+    if not name:raise HTTPException(400,"Nombre vacío")
+    with connection() as db:
+        updated=db.execute("UPDATE projects SET name=? WHERE id=?",(name,project_id))
+        if not updated.rowcount:raise HTTPException(404,"Proyecto inexistente")
+        return {"ok":True}
+
+@router.patch("/contexts/{old_name}")
+def rename_context(old_name:str,body:ContextIn):
+    name=body.name.strip()
+    if not name:raise HTTPException(400,"Nombre vacío")
+    with connection() as db:
+        if not db.execute("SELECT 1 FROM contexts WHERE name=?",(old_name,)).fetchone():
+            raise HTTPException(404,"Entorno inexistente")
+        if old_name==name:return {"ok":True}
+        if db.execute("SELECT 1 FROM contexts WHERE name=?",(name,)).fetchone():
+            raise HTTPException(409,"Ya existe un entorno con ese nombre")
+        db.execute("INSERT INTO contexts(name) VALUES (?)",(name,))
+        db.execute("UPDATE task_contexts SET context=? WHERE context=?",(name,old_name))
+        db.execute("UPDATE tasks SET context=? WHERE context=?",(name,old_name))
+        db.execute("DELETE FROM contexts WHERE name=?",(old_name,))
+        return {"ok":True}
+
+@router.delete("/contexts/{name}")
+def delete_context(name:str):
+    with connection() as db:
+        if not db.execute("SELECT 1 FROM contexts WHERE name=?",(name,)).fetchone():
+            raise HTTPException(404,"Entorno inexistente")
+        if db.execute("SELECT 1 FROM task_contexts WHERE context=?",(name,)).fetchone():
+            raise HTTPException(409,"Entorno en uso por tareas")
+        db.execute("DELETE FROM contexts WHERE name=?",(name,))
+        return {"ok":True}
+
 @router.get("/export")
 def export_data():
     return full()
