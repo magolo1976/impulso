@@ -141,6 +141,22 @@ def create_task_full(body:TaskNew):
         event(db,cur.lastrowid,"create")
         return {"id":cur.lastrowid}
 
+@router.post("/tasks/{tid}/play/full")
+def play_full(tid:int):
+    with connection() as db:
+        task=db.execute("SELECT * FROM tasks WHERE id=?",(tid,)).fetchone()
+        if not task:raise HTTPException(404,"Tarea inexistente")
+        if task["canceled"] or task["status"]=="Terminadas":
+            raise HTTPException(409,"La tarea está terminada o cancelada")
+        if db.execute("SELECT 1 FROM sessions WHERE ended_at IS NULL").fetchone():
+            raise HTTPException(409,"Detén primero la sesión activa")
+        db.execute("INSERT INTO sessions(task_id,started_at,context) VALUES (?,?,?)",(tid,now(),task["context"]))
+        if task["status"]=="Pendientes":
+            active=next(c for c in get_template(db,task["project_id"]) if c["kind"]=="active")
+            db.execute("UPDATE tasks SET status='Activas',stage_id=?,updated_at=? WHERE id=?",(active["id"],now(),tid))
+        event(db,tid,"play")
+        return {"ok":True}
+
 class StopBody(BaseModel):
     completed:bool=False
     resume_note:str=""
