@@ -142,3 +142,7 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 @app.get("/")
 def index():
     return FileResponse(ROOT / "static" / "index.html")
+
+# Extended application endpoints and database migrations
+from .extended import router as extended_router
+app.include_router(extended_router)
