@@ -30,7 +30,7 @@ with connection() as db:
         db.execute("INSERT OR IGNORE INTO contexts(name) VALUES (?)",(context,))
     db.execute("INSERT OR IGNORE INTO templates(id,name,columns_json) VALUES (1,'General',?)",(json.dumps(DEFAULT),))
     db.execute("INSERT OR IGNORE INTO project_templates(project_id,template_id) SELECT id,1 FROM projects")
-    db.execute("UPDATE tasks SET stage_id=CASE status WHEN 'Activas' THEN 'active' WHEN 'Terminadas' THEN 'done' ELSE 'pending' END WHERE stage_id='pending' AND status!='Pendientes'")
+    db.execute("UPDATE tasks SET stage_id=CASE status WHEN 'Activas' THEN 'active' WHEN 'Terminadas' THEN 'done' ELSE 'pending' END WHERE stage_id='pending' AND status!='Pendientes' AND id NOT IN (SELECT task_id FROM task_events WHERE action='edit')")
     db.execute("INSERT OR IGNORE INTO task_contexts(task_id,context) SELECT id,context FROM tasks")
 
 def get_template(db,project_id):
@@ -49,6 +49,11 @@ def refresh_parent(db,task_id):
     if active and all(c["status"]=="Terminadas" for c in active):
         db.execute("UPDATE tasks SET status='Terminadas',stage_id='done',updated_at=? WHERE id=?",(now(),parent))
         event(db,parent,"auto_complete")
+    if active and any(c["status"]!="Terminadas" for c in active):
+        p=db.execute("SELECT status,canceled FROM tasks WHERE id=?",(parent,)).fetchone()
+        if p and p["status"]=="Terminadas" and not p["canceled"]:
+            db.execute("UPDATE tasks SET status='Activas',stage_id='active',updated_at=? WHERE id=?",(now(),parent))
+            event(db,parent,"reopened")
     refresh_parent(db,parent)
 
 class TaskEdit(BaseModel):
@@ -93,7 +98,9 @@ def edit_task(tid:int,body:TaskEdit):
             fields["status"]="Terminadas" if stage["kind"]=="done" else "Pendientes" if stage["kind"]=="pending" else "Activas"
         if fields.get("canceled") is True:
             fields["stage_id"]="done";fields["status"]="Terminadas"
-        if "stage_id" in fields or fields.get("canceled"):
+        elif fields.get("canceled") is False and "stage_id" not in fields:
+            fields["stage_id"]="pending";fields["status"]="Pendientes"
+        if "stage_id" in fields or "canceled" in fields:
             if db.execute("SELECT 1 FROM sessions WHERE task_id=? AND ended_at IS NULL",(tid,)).fetchone():
                 raise HTTPException(409,"Detén la sesión antes de mover o cancelar")
         contexts=fields.pop("contexts",None)
